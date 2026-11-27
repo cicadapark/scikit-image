@@ -182,3 +182,54 @@ def test_masked_marching_cubes_all_true():
     ver, faces, _, _ = marching_cubes(ellipsoid_scalar, 0, mask=mask)
     assert_allclose(ver_m, ver, rtol=0.00001)
     assert_allclose(faces_m, faces, rtol=0.00001)
+
+
+# Volumes with a face whose saddle lies exactly on the isovalue (A*C == B*D on that face). The first is the
+# reproducer from gh-8109; the others were found by a search over small random integer volumes.
+SADDLE_TIE_VOLUMES = [
+    [[[13, -1], [-1, -7]], [[-1, 1], [7, -7]], [[15, -9], [-3, -1]]],
+    [
+        [[-2, 1, 3], [3, -1, 1], [-1, 1, -2]],
+        [[-2, 3, 2], [-1, 1, -2], [-1, -1, 3]],
+        [[-3, 3, 1], [3, -1, -1], [-1, 1, -1]],
+    ],
+    [
+        [[1, -1, -2], [-2, 3, -2], [-2, -1, -2]],
+        [[3, 1, -1], [-3, -1, 1], [-1, 1, 1]],
+        [[-1, -3, -3], [-3, 3, -3], [-2, 1, -2]],
+    ],
+    [
+        [[-3, 3, -1], [1, -1, -1], [-1, 1, 1]],
+        [[-3, -3, 3], [-1, 1, -1], [-2, -1, -2]],
+        [[-1, 3, 1], [-3, -2, 1], [1, 1, -2]],
+    ],
+]
+
+
+@pytest.mark.parametrize("volume", SADDLE_TIE_VOLUMES)
+def test_marching_cubes_saddle_tie_has_no_duplicate_faces(volume):
+    # gh-8109: the two cubes sharing a tied face must agree on its topology;
+    # otherwise both put the same triangles on that face.
+    volume = np.asarray(volume, dtype=float)
+    _, faces, _, _ = marching_cubes(volume, level=0)
+    unique_faces = np.unique(np.sort(faces, axis=1), axis=0)
+    assert len(unique_faces) == len(faces)
+
+    # Padded with values below the level, the surface is closed: every edge
+    # belongs to exactly two triangles.
+    _, faces, _, _ = marching_cubes(np.pad(volume, 1, constant_values=-1), level=0)
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    _, edge_counts = np.unique(edges, axis=0, return_counts=True)
+    assert np.all(edge_counts == 2)
+
+
+def test_marching_cubes_saddle_tie_matches_positive_limit():
+    # A tied face saddle counts as above the level, so the mesh has the same
+    # triangles as when the saddle is moved just above it.
+    volume = np.asarray(SADDLE_TIE_VOLUMES[0], dtype=float)
+    above = volume.copy()
+    above[1, 1, 0] += 1e-3  # A*C - B*D on the shared face becomes nonzero
+    verts_tie, faces_tie, _, _ = marching_cubes(volume, level=0)
+    verts_above, faces_above, _, _ = marching_cubes(above, level=0)
+    np.testing.assert_array_equal(faces_tie, faces_above)
+    assert_allclose(verts_tie, verts_above, atol=1e-3)

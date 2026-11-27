@@ -1308,6 +1308,17 @@ cdef int test_face(Cell cell, int face):
         return face * A * AC_BD >= 0;  # face and A invert signs
 
 
+# Relative size of the rounding noise in the interpolated values of test_internal(): a few dozen ulps.
+cdef cnp.float64_t ROUNDING_BAND = 64 * FLT_EPSILON
+
+
+cdef cnp.float64_t cell_magnitude(Cell cell) noexcept:
+    """ Return the largest absolute corner value of the cell (relative to the isovalue).
+    """
+    return max(dabs(cell.v0), dabs(cell.v1), dabs(cell.v2), dabs(cell.v3),
+               dabs(cell.v4), dabs(cell.v5), dabs(cell.v6), dabs(cell.v7))
+
+
 cdef int test_internal(Cell cell, LutProvider luts, int case, int config, int subconfig, int s):
     """ Return True of the face contains part of the surface.
     """
@@ -1418,10 +1429,16 @@ cdef int test_internal(Cell cell, LutProvider luts, int case, int config, int su
         print( "Invalid ambiguous case %i." % case )
 
     # Process results
-    if At >= 0: test += 1
-    if Bt >= 0: test += 2
-    if Ct >= 0: test += 4
-    if Dt >= 0: test += 8
+    # A value that is zero up to rounding counts as non-negative, like the exact At = 0 above and like a tie in
+    # test_face(), which treats a face saddle exactly at the isovalue as positive. At such a tie one of Bt, Ct, Dt
+    # is zero in exact arithmetic but comes out as rounding noise of either sign; without the band the noise picks
+    # the topology inside the cube, and the two cubes sharing the tied face can disagree and both put the same
+    # triangles on that face (gh-8109). The band scales with the cell's values, as the rounding noise does.
+    cdef cnp.float64_t zero_band = ROUNDING_BAND * cell_magnitude(cell)
+    if At > -zero_band: test += 1
+    if Bt > -zero_band: test += 2
+    if Ct > -zero_band: test += 4
+    if Dt > -zero_band: test += 8
 
     # Determine what to return
     if test==0: return s>0
